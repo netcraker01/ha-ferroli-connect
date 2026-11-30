@@ -22,6 +22,7 @@ HEATING_MODULATION_FLAG = 0x2023  # Boiler heating modulation percentage
 ACS_MIN_FLAG = 0x200A
 ACS_MAX_FLAG = 0x2009
 THERMOSTAT_ID_FLAG = 0x0017  # ThermostatID2.java: super((short) 23), decimal.
+THERMOSTAT_CHILD_FLAG = THERMOSTAT_ID_FLAG
 THERMOSTAT_MANUAL_TEMP_FLAG = 0x1010
 THERMOSTAT_MANUAL_TEMP_FLAGS_BY_FIRMWARE = {
     "0000001f": 0x1004,
@@ -30,15 +31,40 @@ THERMOSTAT_MANUAL_TEMP_FLAGS_BY_FIRMWARE = {
 THERMOSTAT_MODE_FLAG = 0x100F
 
 
-def thermostat_manual_temperature_flag(device: dict | None) -> int:
+def thermostat_manual_temperature_flag(device: dict | None, sdid: str | None = None) -> int:
     """Select the manual setpoint point from the thermostat firmware profile."""
     children = device.get("child_devices", []) if isinstance(device, dict) else []
-    firmware = children[0].get("version") if (
-        len(children) == 1 and isinstance(children[0], dict)) else None
+    child = None
+    if sdid is not None:
+        child = next((item for item in children
+                      if isinstance(item, dict) and item.get("sdid") == sdid), None)
+    elif len(children) == 1 and isinstance(children[0], dict):
+        child = children[0]
+    firmware = child.get("version") if isinstance(child, dict) else None
     if isinstance(firmware, str):
         return THERMOSTAT_MANUAL_TEMP_FLAGS_BY_FIRMWARE.get(
             firmware.lower(), THERMOSTAT_MANUAL_TEMP_FLAG)
     return THERMOSTAT_MANUAL_TEMP_FLAG
+
+
+def decode_thermostat_telemetry(
+    packet: bytes, device: dict | None = None
+) -> tuple[str, dict[str, float | int]]:
+    """Decode a thermostat frame embedded in type-3 or type-4100 MQTT traffic."""
+    kind, fields = parse_packet(packet)
+    if kind not in (3, 0x1004):
+        raise ValueError("telemetry must be a response or push packet")
+    raw_sdid = fields.get(THERMOSTAT_CHILD_FLAG)
+    if raw_sdid is None or len(raw_sdid) != 4:
+        raise ValueError("thermostat frame has no valid child ID")
+    sdid = raw_sdid.hex()
+    points = {("100F" if flag == THERMOSTAT_MODE_FLAG else f"{flag:04x}"): raw.hex()
+              for flag, raw in fields.items()}
+    parsed = parse_thermostat_points(
+        points, manual_temp_flag=thermostat_manual_temperature_flag(device, sdid))
+    if not parsed:
+        raise ValueError("thermostat frame has no recognized points")
+    return sdid, parsed
 
 
 def parse_thermostat_points(

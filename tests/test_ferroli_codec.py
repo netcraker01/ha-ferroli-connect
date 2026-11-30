@@ -5,7 +5,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parents[1] / "custom_components" / "ferroli_connect"))
 from codec import (parse_packet, query_packet, relay_command,
                    relay_is_open, target_temperature,
-                   decode_boiler_telemetry, parse_thermostat_points,
+                   decode_boiler_telemetry, decode_thermostat_telemetry,
+                   parse_thermostat_points,
                    thermostat_manual_temperature_flag, thermostat_mode_command,
                    thermostat_temperature_command)
 
@@ -241,6 +242,24 @@ def test_thermostat_firmware_profiles_and_unknown_fallback():
     assert parse_thermostat_points(
         {"100F": "01", "1004": "00d2", "1001": "0078"},
         manual_temp_flag=0x1004)["room_target_temperature"] == 21.0
+
+
+def test_issue_5_thermostat_packets_decode_by_sdid():
+    device = {"child_devices": [
+        {"sdid": "04d71b55", "version": "0000002e"},
+        {"sdid": "07155df8", "version": "0000002e"},
+    ]}
+    mode_packet = bytes.fromhex(
+        "0003132564000001a22d07bea0000001a22d07c8de1f"
+        "0017000407155df8100f000101")
+    target_packet = bytes.fromhex(
+        "0003132664000001a22d07d9f8000001a22d07e5291f"
+        "0017000404d71b551010000200c8")
+
+    assert decode_thermostat_telemetry(mode_packet, device) == (
+        "07155df8", {"room_mode": 1})
+    assert decode_thermostat_telemetry(target_packet, device) == (
+        "04d71b55", {"room_manual_target_temperature": 20.0})
 
 
 def test_room_thermostat_control_vectors_and_validation():
